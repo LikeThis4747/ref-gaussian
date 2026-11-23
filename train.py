@@ -721,7 +721,8 @@ def save_training_vis(
             grid = make_grid(grid, nrow=1, padding=10)
             save_image(grid, os.path.join(args.visualize_path, f"{iteration:06d}_env.png"))
 
-        if joint_output is not None:
+        # The joint material panel expects a single-channel GS feature map.
+        if joint_output is not None and joint_output["feature_maps"].shape[1] == 1:
             save_material_training_vis(
                 viewpoint_cam,
                 gaussians,
