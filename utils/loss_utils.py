@@ -108,7 +108,13 @@ def calculate_material_gt_losses(viewpoint_camera, render_pkg, opt):
             loss_map = (pred - gt).square().mean(dim=0, keepdim=True)
         elif name == "normal":
             pred = F.normalize(render_pkg["rend_normal"], dim=0, eps=1e-6)
-            gt = F.normalize(gt_maps[name].to(pred), dim=0, eps=1e-6)
+            gt = gt_maps[name].to(pred)
+            # GT is in camera space; rend_normal is in world space.
+            gt = (
+                gt.permute(1, 2, 0)
+                @ viewpoint_camera.world_view_transform[:3, :3].T
+            ).permute(2, 0, 1)
+            gt = F.normalize(gt, dim=0, eps=1e-6)
             loss_map = 1.0 - (pred * gt).sum(dim=0, keepdim=True)
         else:
             pred = render_pkg["surf_depth"]
@@ -127,7 +133,14 @@ def calculate_material_gt_losses(viewpoint_camera, render_pkg, opt):
 
 
 
-def calculate_loss(viewpoint_camera, pc, render_pkg, opt, iteration):
+def calculate_loss(
+        viewpoint_camera,
+        pc,
+        render_pkg,
+        opt,
+        iteration,
+        enable_gt_losses=True,
+    ):
     tb_dict = {
         "num_points": pc.get_xyz.shape[0],
     }
@@ -182,7 +195,11 @@ def calculate_loss(viewpoint_camera, pc, render_pkg, opt, iteration):
     else:
         tb_dict["loss_depth_smooth"] = torch.zeros_like(loss)
 
-    gt_losses = calculate_material_gt_losses(viewpoint_camera, render_pkg, opt)
+    gt_losses = (
+        calculate_material_gt_losses(viewpoint_camera, render_pkg, opt)
+        if enable_gt_losses
+        else {}
+    )
     for name in ("albedo", "metallic", "roughness", "normal", "depth"):
         gt_loss = gt_losses.get(name, torch.zeros_like(loss))
         tb_dict[f"loss_gt_{name}"] = gt_loss

@@ -204,7 +204,12 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
             joint_tb = []
             for camera, package in zip(joint_cameras, joint_output["render_pkgs"]):
                 view_loss, view_tb = calculate_loss(
-                    camera, gaussians, package, opt, iteration
+                    camera,
+                    gaussians,
+                    package,
+                    opt,
+                    iteration,
+                    enable_gt_losses=not initial_stage,
                 )
                 joint_losses.append(view_loss)
                 joint_tb.append(view_tb)
@@ -238,7 +243,12 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                 srgb=opt.srgb, opt=opt,
             )
             total_loss, tb_dict = calculate_loss(
-                viewpoint_cam, gaussians, render_pkg, opt, iteration
+                viewpoint_cam,
+                gaussians,
+                render_pkg,
+                opt,
+                iteration,
+                enable_gt_losses=not initial_stage,
             )
             dist_loss = tb_dict["loss_dist"]
             normal_loss = tb_dict["loss_normal_render_depth"]
@@ -478,6 +488,11 @@ def save_gt_material_training_vis(viewpoint_cam, render_pkg, opt, iteration):
         gt = viewpoint_cam.material_gt[name].detach().float()
         pred = render_pkg[map_keys[name]].detach().float()
         if name == "normal":
+            # GT is in camera space; rend_normal is in world space.
+            gt = (
+                gt.permute(1, 2, 0)
+                @ viewpoint_cam.world_view_transform[:3, :3].T
+            ).permute(2, 0, 1)
             gt = F.normalize(gt, dim=0, eps=1e-6) * 0.5 + 0.5
             pred = F.normalize(pred, dim=0, eps=1e-6) * 0.5 + 0.5
         elif name == "depth":
@@ -655,17 +670,18 @@ def save_training_vis(
     with torch.no_grad():
         render_pkg = render_fn(viewpoint_cam, gaussians, pipe, background, srgb=opt.srgb, opt=opt)
 
-        gt_material_names = [
-            name for name in ("albedo", "metallic", "roughness")
-            if getattr(opt, f"use_gt_{name}_loss")
-        ]
-        gt_render_pkg = render_pkg
-        if gt_material_names and "base_color_map" not in gt_render_pkg:
-            # Initial rendering has no material outputs; render them only for this snapshot.
-            gt_render_pkg = render_surfel(
-                viewpoint_cam, gaussians, pipe, background, srgb=opt.srgb, opt=opt
-            )
-        save_gt_material_training_vis(viewpoint_cam, gt_render_pkg, opt, iteration)
+        if not initial_stage:
+            gt_material_names = [
+                name for name in ("albedo", "metallic", "roughness")
+                if getattr(opt, f"use_gt_{name}_loss")
+            ]
+            gt_render_pkg = render_pkg
+            if gt_material_names and "base_color_map" not in gt_render_pkg:
+                # Material GT visualization is only valid after the initial stage.
+                gt_render_pkg = render_surfel(
+                    viewpoint_cam, gaussians, pipe, background, srgb=opt.srgb, opt=opt
+                )
+            save_gt_material_training_vis(viewpoint_cam, gt_render_pkg, opt, iteration)
 
         error_map = torch.abs(viewpoint_cam.original_image.cuda() - render_pkg["render"])
 
@@ -870,7 +886,20 @@ if __name__ == "__main__":
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[])
     parser.add_argument("--start_checkpoint", type=str, default = None)
+    parser.add_argument(
+        "--experiment_name",
+        type=str,
+        default="ref",
+        help="Short label used after the automatic timestamp in the output folder",
+    )
     args = parser.parse_args(sys.argv[1:])
+    if (
+        not args.experiment_name.strip()
+        or args.experiment_name in {".", ".."}
+        or "/" in args.experiment_name
+        or "\\" in args.experiment_name
+    ):
+        parser.error("--experiment_name must be a non-empty folder name without path separators")
     args.save_iterations.append(args.iterations)
     args.test_iterations = args.test_iterations + [i for i in range(10000, args.iterations+1, 5000)]
     args.test_iterations.append(args.volume_render_until_iter)
@@ -879,14 +908,12 @@ if __name__ == "__main__":
     if not args.model_path:
         # 获取当前时间并格式化为精确到分钟
         current_time = datetime.now().strftime('%Y%m%d_%H%M%S')
-        # 获取args.source_path的最后一个子目录名
+        # Keep the dataset as the parent directory; name this run with its label.
         last_subdir = os.path.basename(os.path.normpath(args.source_path))
 
-        
-        # 生成带有时间戳和opt属性的简洁输出目录
         args.model_path = os.path.join(
             "./output/", f"{last_subdir}/",
-            f"{current_time}-{last_subdir}"
+            f"{current_time}-{args.experiment_name.strip()}"
         )
 
     print("Optimizing " + args.model_path)

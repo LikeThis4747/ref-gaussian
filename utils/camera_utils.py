@@ -11,7 +11,7 @@
 
 from scene.cameras import Camera
 import numpy as np
-import os, cv2, torch
+import os, cv2, torch, json
 import torch.nn.functional as F
 from PIL import Image
 from utils.general_utils import PILtoTorch
@@ -29,6 +29,13 @@ def _load_material_gt(cam_info, names, original_size, resize_resolution, final_r
     split = os.path.basename(os.path.dirname(cam_info.image_path))
     gt_root = os.path.join(dataset_root, "gt", split)
     assert os.path.isdir(gt_root), f"Material GT directory does not exist: {gt_root}"
+
+    normal_convention = None
+    if "normal" in names:
+        metadata_path = os.path.join(dataset_root, "metadata.json")
+        if os.path.isfile(metadata_path):
+            with open(metadata_path, "r", encoding="utf-8") as metadata_file:
+                normal_convention = json.load(metadata_file).get("normal_convention")
 
     stem = cam_info.image_name
     mask_path = os.path.join(gt_root, "mask", stem + ".png")
@@ -66,8 +73,22 @@ def _load_material_gt(cam_info, names, original_size, resize_resolution, final_r
             value, size=resize_hw, mode="bilinear", align_corners=False
         )[0, :, :final_h, :final_w]
         if name == "normal":
-            # Blender camera space (Y up, Z back) -> Ref camera space (Y down, Z forward).
-            value[1:3].neg_()
+            if normal_convention == "ref_camera_xyz_x_right_y_down_z_forward_in_exr":
+                pass
+            elif normal_convention in (
+                None,
+                "camera_space_xyz_in_exr",
+                "Blender_shader_camera_xyz_x_right_y_up_z_forward_in_exr",
+            ):
+                # Legacy Blender Shader Camera normals: flip Y only. Their Z
+                # is already forward-positive; do not confuse it with the
+                # Blender camera object's local Z-back axis.
+                value[1].neg_()
+            else:
+                raise ValueError(
+                    f"Unsupported normal_convention in {dataset_root}/metadata.json: "
+                    f"{normal_convention!r}"
+                )
         gt_maps[name] = value
 
     return gt_maps, mask
