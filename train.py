@@ -526,6 +526,7 @@ def save_material_training_vis(
     """Save Ref-only and MV-material replacement results for a joint step."""
     import matplotlib.pyplot as plt
     from gaussian_renderer import rasterize_surfel, shade_surfel
+    from utils.camera_utils import material_gt_for_preview
 
     rasterized = rasterize_surfel(
         viewpoint_cam,
@@ -624,7 +625,11 @@ def save_material_training_vis(
             output_names=("albedo", "metallic", "roughness"),
         )
     current_material = joint_output["material"]
+    gt_names = ("albedo", "metallic", "roughness")
+    gt_material = material_gt_for_preview(viewpoint_cam, gt_names)
     comparison_images = [
+        [("GT RGB", viewpoint_cam.original_image[:3])]
+        + [(f"GT {name.title()}", gt_material.get(name)) for name in gt_names],
         [
             ("Input RGB", input_images[0]),
             ("Init MV Albedo", init_material["albedo"][0, 0]),
@@ -638,14 +643,15 @@ def save_material_training_vis(
             ("Current MV Roughness", current_material["roughness"][0, 0]),
         ],
     ]
-    fig, axes = plt.subplots(2, 4, figsize=(16, 8), squeeze=False)
+    fig, axes = plt.subplots(3, 4, figsize=(16, 12), squeeze=False)
     fig.suptitle(f"iteration {iteration} | MVInverse init vs current", fontsize=14)
     for row, row_images in enumerate(comparison_images):
         for col, (name, image) in enumerate(row_images):
             axis = axes[row, col]
             axis.axis("off")
             axis.set_title(name, fontsize=10, pad=5)
-            axis.imshow(_material_vis_image(image))
+            if image is not None:
+                axis.imshow(_material_vis_image(image))
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(
         os.path.join(args.visualize_path, f"{iteration:06d}_mvinverse_init.png"),

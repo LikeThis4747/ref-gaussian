@@ -19,15 +19,20 @@ from utils.graphics_utils import fov2focal, focal2fov
 
 WARNED = False
 
-def _load_material_gt(cam_info, names, original_size, resize_resolution, final_resolution):
+def _material_gt_root(image_path):
+    image_dir = os.path.dirname(image_path)
+    return os.path.join(os.path.dirname(image_dir), "gt", os.path.basename(image_dir))
+
+
+def _load_material_gt(image_path, stem, names, original_size, resize_resolution,
+                      final_resolution, read_mask=True):
     try:
         import pyexr
     except ImportError as exc:
-        raise ImportError("Material GT loss requires pyexr to read EXR files") from exc
+        raise ImportError("Reading material GT EXR files requires pyexr") from exc
 
-    dataset_root = os.path.dirname(os.path.dirname(cam_info.image_path))
-    split = os.path.basename(os.path.dirname(cam_info.image_path))
-    gt_root = os.path.join(dataset_root, "gt", split)
+    dataset_root = os.path.dirname(os.path.dirname(image_path))
+    gt_root = _material_gt_root(image_path)
     assert os.path.isdir(gt_root), f"Material GT directory does not exist: {gt_root}"
 
     normal_convention = None
@@ -37,21 +42,21 @@ def _load_material_gt(cam_info, names, original_size, resize_resolution, final_r
             with open(metadata_path, "r", encoding="utf-8") as metadata_file:
                 normal_convention = json.load(metadata_file).get("normal_convention")
 
-    stem = cam_info.image_name
-    mask_path = os.path.join(gt_root, "mask", stem + ".png")
-    assert os.path.isfile(mask_path), f"Material GT mask does not exist: {mask_path}"
-    mask_array = np.asarray(Image.open(mask_path).convert("L"))
     expected_shape = (original_size[1], original_size[0])
-    assert mask_array.shape == expected_shape, (
-        f"Material GT mask shape mismatch for {stem}: "
-        f"{mask_array.shape} vs {expected_shape}"
-    )
-    mask = torch.from_numpy(mask_array.copy()).float()[None, None] / 255.0
-
     resize_hw = (resize_resolution[1], resize_resolution[0])
-    mask = F.interpolate(mask, size=resize_hw, mode="nearest")[0]
     final_w, final_h = final_resolution
-    mask = mask[:, :final_h, :final_w] > 0.5
+    mask = None
+    if read_mask:
+        mask_path = os.path.join(gt_root, "mask", stem + ".png")
+        assert os.path.isfile(mask_path), f"Material GT mask does not exist: {mask_path}"
+        mask_array = np.asarray(Image.open(mask_path).convert("L"))
+        assert mask_array.shape == expected_shape, (
+            f"Material GT mask shape mismatch for {stem}: "
+            f"{mask_array.shape} vs {expected_shape}"
+        )
+        mask = torch.from_numpy(mask_array.copy()).float()[None, None] / 255.0
+        mask = F.interpolate(mask, size=resize_hw, mode="nearest")[0]
+        mask = mask[:, :final_h, :final_w] > 0.5
 
     gt_maps = {}
     scalar_names = {"metallic", "roughness", "depth"}
@@ -92,6 +97,28 @@ def _load_material_gt(cam_info, names, original_size, resize_resolution, final_r
         gt_maps[name] = value
 
     return gt_maps, mask
+
+
+def material_gt_for_preview(camera, names):
+    maps = {name: camera.material_gt[name] for name in names if name in camera.material_gt}
+    source = getattr(camera, "material_gt_source", None)
+    if source is None:
+        return maps
+
+    image_path, original_size, resize_resolution, final_resolution = source
+    gt_root = _material_gt_root(image_path)
+    stem = camera.image_name
+    missing = [
+        name for name in names if name not in maps
+        and os.path.isfile(os.path.join(gt_root, name, stem + ".exr"))
+    ]
+    if missing:
+        loaded, _ = _load_material_gt(
+            image_path, stem, missing, original_size, resize_resolution, final_resolution,
+            read_mask=False,
+        )
+        maps.update(loaded)
+    return maps
 
 
 def loadCam(args, id, cam_info, resolution_scale, load_material_gt=False):
@@ -170,19 +197,24 @@ def loadCam(args, id, cam_info, resolution_scale, load_material_gt=False):
     gt_names = getattr(args, "material_gt_names", ())
     if load_material_gt and gt_names:
         material_gt, material_gt_mask = _load_material_gt(
-            cam_info,
+            cam_info.image_path,
+            cam_info.image_name,
             gt_names,
             (orig_w, orig_h),
             resize_resolution,
             resolution,
         )
 
-    return Camera(colmap_id=cam_info.uid, R=cam_info.R, T=cam_info.T, 
-                  FoVx=fov_x, FoVy=fov_y,
-                  image=gt_image, gt_alpha_mask=loaded_mask,
-                  image_name=cam_info.image_name, uid=id, 
-                  data_device=args.data_device, HWK=HWK, gt_refl_mask=refl_msk,
-                  material_gt=material_gt, material_gt_mask=material_gt_mask)
+    camera = Camera(
+        colmap_id=cam_info.uid, R=cam_info.R, T=cam_info.T, FoVx=fov_x, FoVy=fov_y,
+        image=gt_image, gt_alpha_mask=loaded_mask, image_name=cam_info.image_name, uid=id,
+        data_device=args.data_device, HWK=HWK, gt_refl_mask=refl_msk,
+        material_gt=material_gt, material_gt_mask=material_gt_mask,
+    )
+    if load_material_gt and joint_patch_size:
+        camera.material_gt_source = (cam_info.image_path, (orig_w, orig_h),
+                                     resize_resolution, resolution)
+    return camera
 
 def cameraList_from_camInfos(cam_infos, resolution_scale, args, load_material_gt=False):
     camera_list = []
