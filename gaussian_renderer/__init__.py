@@ -401,7 +401,8 @@ def shade_surfel(viewpoint_camera, pc : GaussianModel, pipe,
                     f"material_maps[{name!r}] must have shape {shape}, "
                     f"got {tuple(material_maps[name].shape)}"
                 )
-        albedo = material_maps["albedo"].permute(2, 0, 1).to(base_color)
+        if not getattr(opt, "keep_ref_albedo", False):
+            albedo = material_maps["albedo"].permute(2, 0, 1).to(base_color)
         refl_strength = material_maps["metallic"].permute(2, 0, 1).to(base_color)
         roughness = material_maps["roughness"].permute(2, 0, 1).to(base_color)
     
