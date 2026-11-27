@@ -574,7 +574,13 @@ def save_material_training_vis(
         for col, name in enumerate(names):
             axes[row, col].axis("off")
             if name == "GS Feature (1D)":
-                feature = images[name].detach().float().squeeze().cpu()
+                if images[name].shape[0] != 1:
+                    axes[row, col].imshow(
+                        torch.zeros_like(images[name][0], device="cpu"),
+                        cmap="gray", vmin=0, vmax=1,
+                    )
+                    continue
+                feature = images[name][0].detach().float().cpu()
                 scale = torch.quantile(feature.abs().flatten(), 0.99).item()
                 scale = max(scale, 1e-8)
                 axes[row, col].set_title(
@@ -602,19 +608,30 @@ def save_material_training_vis(
             hidden_patch_residual=zero_tokens.unsqueeze(0),
             output_names=("albedo", "metallic", "roughness"),
         )
-    init_images = [
-        ("Input RGB", input_images[0]),
-        ("Init MV Albedo", init_material["albedo"][0, 0]),
-        ("Init MV Metallic", init_material["metallic"][0, 0]),
-        ("Init MV Roughness", init_material["roughness"][0, 0]),
+    current_material = joint_output["material"]
+    comparison_images = [
+        [
+            ("Input RGB", input_images[0]),
+            ("Init MV Albedo", init_material["albedo"][0, 0]),
+            ("Init MV Metallic", init_material["metallic"][0, 0]),
+            ("Init MV Roughness", init_material["roughness"][0, 0]),
+        ],
+        [
+            ("Current Render RGB", mv_pkg["render"]),
+            ("Current MV Albedo", current_material["albedo"][0, 0]),
+            ("Current MV Metallic", current_material["metallic"][0, 0]),
+            ("Current MV Roughness", current_material["roughness"][0, 0]),
+        ],
     ]
-    fig, axes = plt.subplots(1, 4, figsize=(16, 4))
-    fig.suptitle(f"iteration {iteration} | MVInverse with zero-initialized GS feature", fontsize=14)
-    for axis, (name, image) in zip(axes, init_images):
-        axis.axis("off")
-        axis.set_title(name, fontsize=10, pad=5)
-        axis.imshow(_material_vis_image(image))
-    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    fig, axes = plt.subplots(2, 4, figsize=(16, 8), squeeze=False)
+    fig.suptitle(f"iteration {iteration} | MVInverse init vs current", fontsize=14)
+    for row, row_images in enumerate(comparison_images):
+        for col, (name, image) in enumerate(row_images):
+            axis = axes[row, col]
+            axis.axis("off")
+            axis.set_title(name, fontsize=10, pad=5)
+            axis.imshow(_material_vis_image(image))
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(
         os.path.join(args.visualize_path, f"{iteration:06d}_mvinverse_init.png"),
         dpi=150,
@@ -721,8 +738,7 @@ def save_training_vis(
             grid = make_grid(grid, nrow=1, padding=10)
             save_image(grid, os.path.join(args.visualize_path, f"{iteration:06d}_env.png"))
 
-        # The joint material panel expects a single-channel GS feature map.
-        if joint_output is not None and joint_output["feature_maps"].shape[1] == 1:
+        if joint_output is not None:
             save_material_training_vis(
                 viewpoint_cam,
                 gaussians,
