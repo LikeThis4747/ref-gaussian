@@ -161,7 +161,11 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
 
         # Set render
         render = select_render_method(iteration, opt, initial_stage)
-        joint_step = joint_args is not None and render is render_surfel
+        joint_step = (
+            joint_args is not None
+            and render is render_surfel
+            and iteration > getattr(joint_args, "joint_after_iter", 0)
+        )
 
         if joint_step:
             if joint_model is None:
