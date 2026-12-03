@@ -372,7 +372,9 @@ def shade_surfel(viewpoint_camera, pc : GaussianModel, pipe,
 
 
     # 2DGS normal and regularizations
-    regularizations = compute_2dgs_normal_and_regularizations(allmap, viewpoint_camera, pipe)
+    regularizations = rasterized.get("regularizations")
+    if regularizations is None:
+        regularizations = compute_2dgs_normal_and_regularizations(allmap, viewpoint_camera, pipe)
     render_alpha = regularizations['render_alpha']
     render_normal = regularizations['render_normal']
     render_dist = regularizations['render_dist']

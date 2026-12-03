@@ -185,6 +185,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                     patch_lr=joint_args.gs_patch_lr,
                     joint_checkpoint=joint_args.joint_checkpoint,
                     expected_iteration=scene.loaded_iter,
+                    feature_source=joint_args.feature_source,
+                    coord_bounds=joint_args.coord_bounds,
+                    coord_feature_lr=joint_args.coord_feature_lr,
                 )
                 joint_camera_sampler = CameraSampler(
                     scene.getTrainCameras(),
@@ -537,7 +540,6 @@ def save_material_training_vis(
         gaussians,
         pipe,
         background,
-        gaussian_feature=gaussians.get_gs_feature,
     )
     ref_pkg = shade_surfel(
         viewpoint_cam,
@@ -563,11 +565,12 @@ def save_material_training_vis(
         material_maps=material_maps,
     )
 
+    feature_title = "Coord Feature (1D)" if joint_model.feature_source == "coord" else "GS Feature (1D)"
     images = {
         "GT RGB": viewpoint_cam.original_image[:3],
         "Ref RGB": ref_pkg["render"],
         "MV Replaced RGB": mv_pkg["render"],
-        "GS Feature (1D)": joint_output["feature_maps"][0],
+        feature_title: joint_output["feature_maps"][0],
         "Ref Albedo": ref_pkg["base_color_map"],
         "MV Albedo": mv_pkg["base_color_map"],
         "Ref Diffuse": ref_pkg["diffuse_map"],
@@ -582,7 +585,7 @@ def save_material_training_vis(
         "Normal": ref_pkg["surf_normal"],
     }
     layout = [
-        ["GT RGB", "Ref RGB", "MV Replaced RGB", "GS Feature (1D)"],
+        ["GT RGB", "Ref RGB", "MV Replaced RGB", feature_title],
         ["Ref Albedo", "MV Albedo", "Ref Diffuse", "MV Diffuse"],
         ["Ref Reflection", "MV Metallic", "Ref Specular", "MV Specular"],
         ["Ref Roughness", "MV Roughness", "Depth", "Normal"],
@@ -593,7 +596,7 @@ def save_material_training_vis(
     for row, names in enumerate(layout):
         for col, name in enumerate(names):
             axes[row, col].axis("off")
-            if name == "GS Feature (1D)":
+            if name == feature_title:
                 if images[name].shape[0] != 1:
                     axes[row, col].imshow(
                         torch.zeros_like(images[name][0], device="cpu"),
