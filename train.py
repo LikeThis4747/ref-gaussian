@@ -220,7 +220,17 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                 )
                 joint_losses.append(view_loss)
                 joint_tb.append(view_tb)
-            total_loss = torch.stack(joint_losses).mean()
+            joint_base_loss = torch.stack(joint_losses).mean()
+            total_loss = joint_base_loss
+            patch_residual_weight = getattr(joint_args, "lambda_patch_residual", 0.0)
+            if patch_residual_weight > 0.0 or tb_writer:
+                patch_tokens = joint_output["gs_tokens"]
+                if patch_residual_weight == 0.0:
+                    patch_tokens = patch_tokens.detach()
+                patch_residual_mse = patch_tokens.float().square().mean()
+                weighted_patch_residual = patch_residual_weight * patch_residual_mse
+                if patch_residual_weight > 0.0:
+                    total_loss = total_loss + weighted_patch_residual
 
             def mean_joint_stat(name):
                 values = [stats[name] for stats in joint_tb]
@@ -324,6 +334,11 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
             if tb_writer:
                 tb_writer.add_scalar('train_loss_patches/dist_loss', ema_dist_for_log, iteration)
                 tb_writer.add_scalar('train_loss_patches/normal_loss', ema_normal_for_log, iteration)
+                if joint_step:
+                    patch_residual_fraction = weighted_patch_residual / joint_base_loss.clamp_min(1e-12)
+                    tb_writer.add_scalar('train_loss_patches/patch_residual_rms', patch_residual_mse.sqrt(), iteration)
+                    tb_writer.add_scalar('train_loss_patches/patch_residual_loss', weighted_patch_residual, iteration)
+                    tb_writer.add_scalar('train_loss_patches/patch_residual_fraction', patch_residual_fraction, iteration)
 
             training_report(tb_writer, iteration, Ll1, loss, l1_loss, iter_start.elapsed_time(iter_end),
                             testing_iterations, scene, render, {"pipe": pipe, "bg_color": background, "opt":opt})
