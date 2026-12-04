@@ -625,12 +625,9 @@ def save_material_training_vis(
     input_images = torch.stack([camera.original_image[:3] for camera in joint_cameras])
     zero_features = torch.zeros_like(joint_output["feature_maps"])
     zero_tokens = joint_model.gs_patch_embed(zero_features).flatten(2).transpose(1, 2)
-    with torch.amp.autocast("cuda", dtype=torch.float16):
-        init_material = joint_model.mvinverse(
-            input_images.unsqueeze(0),
-            hidden_patch_residual=zero_tokens.unsqueeze(0),
-            output_names=("albedo", "metallic", "roughness"),
-        )
+    init_material = joint_model.predict_material(
+        input_images.unsqueeze(0), zero_tokens.unsqueeze(0),
+    )
     current_material = joint_output["material"]
     gt_names = ("albedo", "metallic", "roughness")
     gt_material = material_gt_for_preview(viewpoint_cam, gt_names)
