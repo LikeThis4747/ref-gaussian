@@ -98,6 +98,7 @@ class Scene:
     def save(self, iteration):
         point_cloud_path = os.path.join(self.model_path, "point_cloud/iteration_{}".format(iteration))
         self.gaussians.save_ply(os.path.join(point_cloud_path, "point_cloud.ply"))
+        self.gaussians.save_indirect_mesh(point_cloud_path)
 
     def getTrainCameras(self, scale=1.0):
         return self.train_cameras[scale]

@@ -7,7 +7,6 @@ from os import makedirs
 from gaussian_renderer import render_surfel
 import torchvision
 from utils.general_utils import safe_state
-from utils.system_utils import searchForMaxIteration
 from argparse import ArgumentParser
 from arguments import ModelParams, PipelineParams, OptimizationParams, get_combined_args
 from gaussian_renderer import GaussianModel
@@ -104,7 +103,7 @@ def render_sets(dataset: ModelParams, iteration: int, pipeline: PipelineParams, 
 
         bg_color = [1, 1, 1] if dataset.white_background else [0, 0, 0]
         background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
-        iteration = searchForMaxIteration(os.path.join(dataset.model_path, "point_cloud"))
+        iteration = scene.loaded_iter
         if indirect:
             op.indirect = 1
             gaussians.load_mesh_from_ply(dataset.model_path, iteration)

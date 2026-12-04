@@ -3,6 +3,7 @@ import numpy as np
 from utils.general_utils import inverse_sigmoid, get_expon_lr_func, build_rotation
 from torch import nn
 import os
+from tempfile import NamedTemporaryFile
 from utils.system_utils import mkdir_p
 from plyfile import PlyData, PlyElement
 from cubemapencoder import CubemapEncoder
@@ -124,6 +125,7 @@ class GaussianModel:
         self.env_directions1 = get_env_direction1(self.env_H, self.env_W)
         self.env_directions2 = get_env_direction2(self.env_H, self.env_W)
         self.ray_tracer = None
+        self.indirect_mesh = None
         self.setup_functions()
 
     def capture(self):
@@ -1000,11 +1002,34 @@ class GaussianModel:
         vertices = np.asarray(mesh.vertices).astype(np.float32)
         faces = np.asarray(mesh.triangles).astype(np.int32)
         self.ray_tracer = raytracing.RayTracer(vertices, faces)
+        self.indirect_mesh = mesh
+
+    def save_indirect_mesh(self, checkpoint_dir):
+        if self.indirect_mesh is None:
+            return
+
+        import open3d as o3d
+
+        path = os.path.join(checkpoint_dir, "indirect_mesh.ply")
+        with NamedTemporaryFile(dir=checkpoint_dir, suffix=".ply", delete=False) as stream:
+            temporary_path = stream.name
+        try:
+            if not o3d.io.write_triangle_mesh(temporary_path, self.indirect_mesh):
+                raise OSError(f"Could not save indirect-light mesh to {path}")
+            os.replace(temporary_path, path)
+        finally:
+            if os.path.exists(temporary_path):
+                os.unlink(temporary_path)
 
     def load_mesh_from_ply(self, model_path, iteration):
         import open3d as o3d
-        import os
 
-        ply_path = os.path.join(model_path, f'test_{iteration:06d}.ply')
-        mesh = o3d.io.read_triangle_mesh(ply_path)
-        self.update_mesh(mesh)
+        path = os.path.join(model_path, "point_cloud", f"iteration_{iteration}", "indirect_mesh.ply")
+        if not os.path.isfile(path):
+            # Older checkpoints kept the extracted mesh beside the model directory's logs.
+            path = os.path.join(model_path, f"test_{iteration:06d}.ply")
+            if not os.path.isfile(path):
+                raise FileNotFoundError(
+                    f"No indirect-light mesh saved for iteration {iteration} in {model_path}"
+                )
+        self.update_mesh(o3d.io.read_triangle_mesh(path))
