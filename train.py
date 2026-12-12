@@ -546,7 +546,8 @@ def save_material_training_vis(
         joint_output, joint_model, joint_cameras,
     ):
     """Save Ref-only and MV-material replacement results for a joint step."""
-    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
     from gaussian_renderer import rasterize_surfel, shade_surfel
     from utils.camera_utils import material_gt_for_preview
 
@@ -606,7 +607,9 @@ def save_material_training_vis(
         ["Ref Roughness", "MV Roughness", "Depth", "Normal"],
     ]
 
-    fig, axes = plt.subplots(4, 4, figsize=(16, 12))
+    fig = Figure(figsize=(16, 12))
+    FigureCanvasAgg(fig)
+    axes = fig.subplots(4, 4)
     fig.suptitle(f"iteration {iteration} | Ref vs MV material", fontsize=14)
     for row, names in enumerate(layout):
         for col, name in enumerate(names):
@@ -635,7 +638,6 @@ def save_material_training_vis(
                 axes[row, col].imshow(_material_vis_image(images[name], normal=mode))
     fig.tight_layout(rect=(0, 0, 1, 0.97))
     fig.savefig(os.path.join(args.visualize_path, f"{iteration:06d}_material.png"), dpi=150)
-    plt.close(fig)
 
     input_images = torch.stack([camera.original_image[:3] for camera in joint_cameras])
     zero_features = torch.zeros_like(joint_output["feature_maps"])
@@ -662,7 +664,9 @@ def save_material_training_vis(
             ("Current MV Roughness", current_material["roughness"][0, 0]),
         ],
     ]
-    fig, axes = plt.subplots(3, 4, figsize=(16, 12), squeeze=False)
+    fig = Figure(figsize=(16, 12))
+    FigureCanvasAgg(fig)
+    axes = fig.subplots(3, 4, squeeze=False)
     fig.suptitle(f"iteration {iteration} | MVInverse init vs current", fontsize=14)
     for row, row_images in enumerate(comparison_images):
         for col, (name, image) in enumerate(row_images):
@@ -676,7 +680,6 @@ def save_material_training_vis(
         os.path.join(args.visualize_path, f"{iteration:06d}_mvinverse_init.png"),
         dpi=150,
     )
-    plt.close(fig)
 
 
 def save_training_vis(
