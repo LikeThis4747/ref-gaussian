@@ -97,6 +97,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
     background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
     gaussExtractor = GaussianExtractor(gaussians, render_initial, pipe, bg_color=bg_color) 
 
+    mv_weights = getattr(joint_args, "mv_weights", None)
+    mv_teacher = None
     joint_model = None
     patch_optimizer = None
     joint_camera_sampler = None
@@ -161,8 +163,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
 
         # Set render
         render = select_render_method(iteration, opt, initial_stage)
+        mv_targets = None
         joint_step = (
-            joint_args is not None
+            joint_args is not None and not mv_weights
             and render is render_surfel
             and iteration > getattr(joint_args, "joint_after_iter", 0)
         )
@@ -267,6 +270,19 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                 iteration,
                 enable_gt_losses=not initial_stage,
             )
+            if mv_weights and render is render_surfel and iteration > joint_args.mv_loss_after_iter:
+                from ref_mv.joint import MVTeacher, mv_material_loss
+                if mv_teacher is None:
+                    mv_teacher = MVTeacher(scene.getTrainCameras(), joint_args)
+                mv_targets = mv_teacher.predict(viewpoint_cam)
+                mv_total, mv_terms = mv_material_loss(render_pkg, mv_targets, mv_weights)
+                if tb_writer:
+                    for name, term in mv_terms.items():
+                        tb_writer.add_scalar(f"mv_loss/{name}", term.detach(), iteration)
+                    tb_writer.add_scalar("mv_loss/weighted_total", mv_total.detach(), iteration)
+                    fraction = mv_total.detach() / total_loss.detach().clamp_min(1e-12)
+                    tb_writer.add_scalar("mv_loss/fraction", fraction, iteration)
+                total_loss = total_loss + mv_total
             dist_loss = tb_dict["loss_dist"]
             normal_loss = tb_dict["loss_normal_render_depth"]
             loss = tb_dict["loss0"]
@@ -304,6 +320,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                     opt,
                     iteration,
                     initial_stage,
+                    mv_targets=mv_targets,
                     joint_output=joint_output if joint_step else None,
                     joint_model=joint_model if joint_step else None,
                     joint_cameras=joint_cameras if joint_step else None,
@@ -549,7 +566,6 @@ def save_material_training_vis(
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
     from gaussian_renderer import rasterize_surfel, shade_surfel
-    from utils.camera_utils import material_gt_for_preview
 
     rasterized = rasterize_surfel(
         viewpoint_cam,
@@ -645,23 +661,33 @@ def save_material_training_vis(
     init_material = joint_model.predict_material(
         input_images.unsqueeze(0), zero_tokens.unsqueeze(0),
     )
-    current_material = joint_output["material"]
+    save_mv_comparison(
+        viewpoint_cam, iteration, {k: v[0, 0] for k, v in init_material.items()},
+        {k: v[0, 0] for k, v in joint_output["material"].items()}, mv_pkg, "MV",
+    )
+
+
+def save_mv_comparison(viewpoint_cam, iteration, init_material, current_material, mv_pkg, label):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from utils.camera_utils import material_gt_for_preview
+
     gt_names = ("albedo", "metallic", "roughness")
     gt_material = material_gt_for_preview(viewpoint_cam, gt_names)
     comparison_images = [
         [("GT RGB", viewpoint_cam.original_image[:3])]
         + [(f"GT {name.title()}", gt_material.get(name)) for name in gt_names],
         [
-            ("Input RGB", input_images[0]),
-            ("Init MV Albedo", init_material["albedo"][0, 0]),
-            ("Init MV Metallic", init_material["metallic"][0, 0]),
-            ("Init MV Roughness", init_material["roughness"][0, 0]),
+            ("Input RGB", viewpoint_cam.original_image[:3]),
+            ("Init MV Albedo", init_material["albedo"]),
+            ("Init MV Metallic", init_material["metallic"]),
+            ("Init MV Roughness", init_material["roughness"]),
         ],
         [
             ("Current Render RGB", mv_pkg["render"]),
-            ("Current MV Albedo", current_material["albedo"][0, 0]),
-            ("Current MV Metallic", current_material["metallic"][0, 0]),
-            ("Current MV Roughness", current_material["roughness"][0, 0]),
+            (f"Current {label} Albedo", current_material["albedo"]),
+            (f"Current {label} Metallic", current_material["metallic"]),
+            (f"Current {label} Roughness", current_material["roughness"]),
         ],
     ]
     fig = Figure(figsize=(16, 12))
@@ -694,6 +720,7 @@ def save_training_vis(
         joint_output=None,
         joint_model=None,
         joint_cameras=None,
+        mv_targets=None,
     ):
     with torch.no_grad():
         render_pkg = render_fn(viewpoint_cam, gaussians, pipe, background, srgb=opt.srgb, opt=opt)
@@ -782,6 +809,10 @@ def save_training_vis(
             grid = make_grid(grid, nrow=1, padding=10)
             save_image(grid, os.path.join(args.visualize_path, f"{iteration:06d}_env.png"))
 
+        if mv_targets is not None:
+            from ref_mv.joint import MV_MAPS
+            current = {k: render_pkg[v] for k, v in MV_MAPS.items()}
+            save_mv_comparison(viewpoint_cam, iteration, mv_targets, current, render_pkg, "Ref")
         if joint_output is not None:
             save_material_training_vis(
                 viewpoint_cam,
