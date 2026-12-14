@@ -40,6 +40,22 @@ except ImportError:
 
 
 
+def patch_residual_weight_at(args, iteration, first_joint, last):
+    """Inclusive steps. A single block keeps the initial weight."""
+    start = getattr(args, "lambda_patch_residual", 0.0)
+    end = getattr(args, "lambda_patch_residual_end", None)
+    if end is None or start == end:
+        return start
+    interval = args.patch_residual_decay_interval
+    drops = (last - first_joint) // interval
+    block = (iteration - first_joint) // interval
+    if block == 0:
+        return start
+    if block == drops:
+        return end
+    return start + (end - start) * (block / drops)
+
+
 def training(dataset, opt, pipe, testing_iterations, saving_iterations,
              checkpoint_iterations, checkpoint, model_path, debug_from=None,
              joint_args=None):
@@ -172,6 +188,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
 
         if joint_step:
             if joint_model is None:
+                first_joint_iter = iteration
                 # [UPSTREAM Ref-Gaussian] af7691a train.py::training
                 # [REF-MV MODIFICATION] Lazily allocate joint state at the first
                 # surfel step, after any upstream initial/volume topology changes.
@@ -225,7 +242,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                 joint_tb.append(view_tb)
             joint_base_loss = torch.stack(joint_losses).mean()
             total_loss = joint_base_loss
-            patch_residual_weight = getattr(joint_args, "lambda_patch_residual", 0.0)
+            patch_residual_weight = patch_residual_weight_at(
+                joint_args, iteration, first_joint_iter, opt.iterations
+            )
             if patch_residual_weight > 0.0 or tb_writer:
                 patch_tokens = joint_output["gs_tokens"]
                 if patch_residual_weight == 0.0:
@@ -353,6 +372,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                 tb_writer.add_scalar('train_loss_patches/normal_loss', ema_normal_for_log, iteration)
                 if joint_step:
                     patch_residual_fraction = weighted_patch_residual / joint_base_loss.clamp_min(1e-12)
+                    tb_writer.add_scalar('train_loss_patches/patch_residual_weight', patch_residual_weight, iteration)
                     tb_writer.add_scalar('train_loss_patches/patch_residual_rms', patch_residual_mse.sqrt(), iteration)
                     tb_writer.add_scalar('train_loss_patches/patch_residual_loss', weighted_patch_residual, iteration)
                     tb_writer.add_scalar('train_loss_patches/patch_residual_fraction', patch_residual_fraction, iteration)
