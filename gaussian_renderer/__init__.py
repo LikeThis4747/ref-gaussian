@@ -413,9 +413,16 @@ def shade_surfel(viewpoint_camera, pc : GaussianModel, pipe,
     else:
         specular, extra_dict = get_specular_color_surfel(pc.get_envmap, albedo.permute(1,2,0), viewpoint_camera.HWK, viewpoint_camera.R, viewpoint_camera.T, normal_map, render_alpha.permute(1,2,0), refl_strength=refl_strength.permute(1,2,0), roughness=roughness.permute(1,2,0), pc=pc, surf_depth=surf_depth)
 
-    # Integrate the final image
-    final_image = (1-refl_strength) * base_color + specular 
-    
+    if getattr(opt, "surfel_diffuse_albedo", False):
+        diffuse_light = pc.get_envmap(normal_map, mode="diffuse").permute(2, 0, 1)
+        diffuse = (1 - refl_strength) * albedo * diffuse_light
+        # Rasterized Ref albedo already includes coverage. MV predicts unweighted RGB.
+        if material_maps is not None and not getattr(opt, "keep_ref_albedo", False):
+            diffuse = diffuse * render_alpha
+    else:
+        diffuse = (1 - refl_strength) * base_color
+    final_image = diffuse + specular
+
     # Transform linear rgb to srgb with nonlinearly distribution between 0 to 1
     if srgb: 
         final_image = linear_to_srgb(final_image)
@@ -425,7 +432,7 @@ def shade_surfel(viewpoint_camera, pc : GaussianModel, pipe,
 
     final_image = final_image + bg_color[:, None, None] * (1 - render_alpha)
     if opt.indirect:
-        indirect_color = (1-refl_strength) * base_color + extra_dict['indirect_color']
+        indirect_color = diffuse + extra_dict['indirect_color']
         indirect_color = indirect_color + bg_color[:, None, None] * (1 - render_alpha)
         extra_dict['indirect_color'] = indirect_color
 
@@ -433,7 +440,7 @@ def shade_surfel(viewpoint_camera, pc : GaussianModel, pipe,
     # They will be excluded from value updates used in the splitting criteria.
     results =  {"render": final_image,
             "refl_strength_map": refl_strength,
-            "diffuse_map": (1-refl_strength) * base_color,
+            "diffuse_map": diffuse,
             "specular_map": specular,
             "base_color_map": albedo,
             "roughness_map": roughness,

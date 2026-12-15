@@ -196,6 +196,7 @@ class OptimizationParams(ParamGroup):
         
         # SRGB Transformation
         self.srgb = False
+        self.surfel_diffuse_albedo = False
 
         # mesh
         self.voxel_size = -1.0
