@@ -209,6 +209,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                     coord_bounds=joint_args.coord_bounds,
                     coord_feature_lr=joint_args.coord_feature_lr,
                 )
+                # [REF-MV MODIFICATION] D-024: prepare once before any Joint update.
+                joint_model.prepare_confidence(scene, pipe, background, joint_args)
                 joint_camera_sampler = CameraSampler(
                     scene.getTrainCameras(),
                     joint_args.num_views,
@@ -374,6 +376,10 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                     patch_residual_fraction = weighted_patch_residual / joint_base_loss.clamp_min(1e-12)
                     tb_writer.add_scalar('train_loss_patches/patch_residual_weight', patch_residual_weight, iteration)
                     tb_writer.add_scalar('train_loss_patches/patch_residual_rms', patch_residual_mse.sqrt(), iteration)
+                    if joint_model.confidence is not None:
+                        injected = joint_output["injected_tokens"].detach().float()
+                        tb_writer.add_scalar('train_loss_patches/injected_rms',
+                                             injected.square().mean().sqrt(), iteration)
                     tb_writer.add_scalar('train_loss_patches/patch_residual_loss', weighted_patch_residual, iteration)
                     tb_writer.add_scalar('train_loss_patches/patch_residual_fraction', patch_residual_fraction, iteration)
 
