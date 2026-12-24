@@ -211,6 +211,12 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                 )
                 # [REF-MV MODIFICATION] D-024: prepare once before any Joint update.
                 joint_model.prepare_confidence(scene, pipe, background, joint_args)
+                # [REF-MV MODIFICATION] D-030: only Coord Joint with ICC reads partitions.
+                feature_icc = getattr(joint_args, "lambda_feature_icc", 0.)
+                mr_icc = getattr(joint_args, "lambda_mr_icc", 0.)
+                if feature_icc or mr_icc:
+                    from ref_mv.icc import icc_loss, load_regions
+                    regions = load_regions(scene.getTrainCameras(), joint_args.icc_regions)
                 joint_camera_sampler = CameraSampler(
                     scene.getTrainCameras(),
                     joint_args.num_views,
@@ -255,6 +261,15 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                 weighted_patch_residual = patch_residual_weight * patch_residual_mse
                 if patch_residual_weight > 0.0:
                     total_loss = total_loss + weighted_patch_residual
+
+            if feature_icc or mr_icc:
+                labels = torch.stack([regions[c.image_name] for c in joint_cameras])
+                joint_output["icc_regions"] = labels[0]
+                icc, stats = icc_loss(joint_output, labels.to(background.device), feature_icc, mr_icc)
+                total_loss = total_loss + icc
+                if tb_writer:
+                    for name, value in stats.items():
+                        tb_writer.add_scalar(f"icc/{name}", value.detach(), iteration)
 
             def mean_joint_stat(name):
                 values = [stats[name] for stats in joint_tb]
@@ -649,6 +664,9 @@ def save_material_training_vis(
         ["Ref Roughness", "MV Roughness", "Depth", "Normal"],
     ]
 
+    if "icc_regions" in joint_output:
+        layout[0][3] = "SAM Regions"
+
     fig = Figure(figsize=(16, 12))
     FigureCanvasAgg(fig)
     axes = fig.subplots(4, 4)
@@ -656,7 +674,14 @@ def save_material_training_vis(
     for row, names in enumerate(layout):
         for col, name in enumerate(names):
             axes[row, col].axis("off")
-            if name == feature_title:
+            if name == "SAM Regions":
+                from matplotlib import colormaps
+                ids = joint_output["icc_regions"].numpy()
+                colors = colormaps["turbo"]((ids * 0.618033989) % 1)
+                colors[ids == 0, :3] = 0
+                axes[row, col].set_title(name, fontsize=10, pad=5)
+                axes[row, col].imshow(colors, interpolation="nearest")
+            elif name == feature_title:
                 if images[name].shape[0] != 1:
                     axes[row, col].imshow(
                         torch.zeros_like(images[name][0], device="cpu"),
